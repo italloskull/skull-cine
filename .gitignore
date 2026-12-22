@@ -1,0 +1,10 @@
+node_modules/
+client/node_modules/
+client/dist/
+dist-desktop/
+data/
+.firebase/
+hosting/public/releases/
+*.log
+.env
+.env.*
