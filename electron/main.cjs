@@ -274,7 +274,10 @@ if (!gotLock) {
         : path.join(__dirname, '..', 'client', 'dist');
 
       if (app.isPackaged) {
-        process.env.FFMPEG_PATH = path.join(process.resourcesPath, 'ffmpeg', 'ffmpeg.exe');
+        const bundledFfmpeg = path.join(process.resourcesPath, 'ffmpeg', 'ffmpeg.exe');
+        process.env.FFMPEG_PATH = fs.existsSync(bundledFfmpeg)
+          ? bundledFfmpeg
+          : path.join(app.getPath('userData'), 'ffmpeg', 'ffmpeg.exe');
       }
 
       const serverEntryUrl = pathToFileURL(path.join(__dirname, '..', 'server', 'index.mjs')).href;

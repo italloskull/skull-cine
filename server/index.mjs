@@ -18,14 +18,27 @@ import {
 } from './torrentEngine.mjs';
 import {
   isFfmpegSupported,
+  detectGpuH264Encoder,
+  resetFfmpegCache,
   probeMedia,
   handleEmbeddedSubtitleRequest,
   handleTranscodeRequest,
   killAllTranscodes,
 } from './transcoder.mjs';
+import { ensureFfmpeg, getManagedFfmpegPath } from './ffmpegManager.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+let appVersion = '2.0.0';
+try {
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  if (pkgJson && typeof pkgJson.version === 'string' && pkgJson.version.trim()) {
+    appVersion = pkgJson.version.trim();
+  }
+} catch {
+  // mantém fallback
+}
 
 const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v', '.ts']);
 const SUB_EXTS = new Set(['.srt', '.vtt']);
@@ -172,11 +185,12 @@ export async function startServer({
     res.json({
       ok: true,
       name: 'Skull Cine — Local Streaming Service',
-      version: '2.0.0',
+      version: appVersion,
       port: boundPort,
       torrentSupport: torrent.available,
       torrentError: torrent.error || null,
       ffmpegSupport: ffmpeg.available,
+      ffmpegDownload: ffmpeg.download,
       gpuEncoder: ffmpeg.gpuEncoder || null,
       activeTorrents: listActiveTorrents(),
       cacheEntries: proxyCache.size,
@@ -592,6 +606,22 @@ export async function startServer({
 
   const address = server.address();
   boundPort = typeof address === 'object' && address ? address.port : port;
+
+  isFfmpegSupported()
+    .then((info) => {
+      if (!info.available) {
+        return ensureFfmpeg({
+          targetPath: getManagedFfmpegPath(dataDir),
+          dataDir,
+          onReady: () => {
+            resetFfmpegCache();
+            detectGpuH264Encoder().catch(() => {});
+          },
+        });
+      }
+      return null;
+    })
+    .catch(() => {});
 
   const close = () =>
     new Promise((resolve) => {

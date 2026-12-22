@@ -1,11 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import {
+  ensureFfmpeg,
+  getManagedFfmpegPath,
+  getFfmpegDownloadStatus,
+  isValidFfmpegBinary,
+} from './ffmpegManager.mjs';
 
 let cachedPath = null;
-let pathChecked = false;
 let cachedGpuEncoder = undefined;
 const activeTranscodes = new Set();
+
+export function resetFfmpegCache() {
+  cachedPath = null;
+  cachedGpuEncoder = undefined;
+}
 
 const TEXT_SUBTITLE_CODECS = new Set([
   'subrip',
@@ -26,9 +36,9 @@ function ffmpegSpawnEnv() {
   };
 }
 
-export async function resolveFfmpegPath() {
-  if (pathChecked) return cachedPath;
-  pathChecked = true;
+export async function resolveFfmpegPath({ waitForDownload = false } = {}) {
+  if (cachedPath && isValidFfmpegBinary(cachedPath)) return cachedPath;
+  cachedPath = null;
 
   const candidates = [];
   if (process.env.FFMPEG_PATH) {
@@ -37,10 +47,11 @@ export async function resolveFfmpegPath() {
   if (process.resourcesPath) {
     candidates.push(path.join(process.resourcesPath, 'ffmpeg', 'ffmpeg.exe'));
   }
+  candidates.push(getManagedFfmpegPath(process.env.STREMIO_DATA_DIR));
 
   for (const candidate of candidates) {
     try {
-      if (candidate && fs.existsSync(candidate)) {
+      if (candidate && isValidFfmpegBinary(candidate)) {
         cachedPath = candidate;
         return cachedPath;
       }
@@ -52,12 +63,23 @@ export async function resolveFfmpegPath() {
   try {
     const mod = await import('ffmpeg-static');
     const resolved = mod.default || mod;
-    if (typeof resolved === 'string' && fs.existsSync(resolved)) {
+    if (typeof resolved === 'string' && isValidFfmpegBinary(resolved)) {
       cachedPath = resolved;
       return cachedPath;
     }
   } catch {
     // ffmpeg-static indisponível
+  }
+
+  if (waitForDownload) {
+    const downloaded = await ensureFfmpeg({
+      dataDir: process.env.STREMIO_DATA_DIR,
+      onReady: () => resetFfmpegCache(),
+    });
+    if (downloaded && isValidFfmpegBinary(downloaded)) {
+      cachedPath = downloaded;
+      return cachedPath;
+    }
   }
 
   return null;
@@ -128,12 +150,13 @@ export async function detectGpuH264Encoder() {
 }
 
 export async function isFfmpegSupported() {
-  const ffmpegPath = await resolveFfmpegPath();
+  const ffmpegPath = await resolveFfmpegPath({ waitForDownload: false });
   const gpuEncoder = ffmpegPath ? await detectGpuH264Encoder() : null;
   return {
     available: Boolean(ffmpegPath),
     path: ffmpegPath,
     gpuEncoder,
+    download: getFfmpegDownloadStatus(),
   };
 }
 
@@ -254,7 +277,7 @@ function parseStreamDetails(stderrText) {
 }
 
 export async function probeMedia(rawUrl, boundPort) {
-  const ffmpegPath = await resolveFfmpegPath();
+  const ffmpegPath = await resolveFfmpegPath({ waitForDownload: true });
   if (!ffmpegPath) {
     return {
       duration: 0,
@@ -334,7 +357,7 @@ export async function probeMedia(rawUrl, boundPort) {
 }
 
 export async function handleEmbeddedSubtitleRequest(req, res, boundPort) {
-  const ffmpegPath = await resolveFfmpegPath();
+  const ffmpegPath = await resolveFfmpegPath({ waitForDownload: true });
   if (!ffmpegPath) {
     res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
     return res.status(503).send('WEBVTT\n\n');
@@ -438,7 +461,7 @@ function buildGpuVideoArgs(gpuEncoder) {
 }
 
 export async function handleTranscodeRequest(req, res, boundPort) {
-  const ffmpegPath = await resolveFfmpegPath();
+  const ffmpegPath = await resolveFfmpegPath({ waitForDownload: true });
   if (!ffmpegPath) {
     return res.status(503).json({ error: 'Motor interno FFmpeg indisponível.' });
   }

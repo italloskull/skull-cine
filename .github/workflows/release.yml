@@ -31,7 +31,36 @@ jobs:
       - name: Build frontend
         run: npm --prefix client run build
 
-      - name: Build and publish Windows installer
+      - name: Build Windows installer
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: Publish GitHub Release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win nsis --x64 --publish always
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if (-not $tag -or -not $tag.StartsWith('v')) {
+            $pkg = Get-Content -Raw 'package.json' | ConvertFrom-Json
+            $tag = "v$($pkg.version)"
+          }
+
+          $exeFiles = @(Get-ChildItem -Path 'dist-desktop' -Filter 'Skull-Cine-*-Instalador.exe' -File)
+          $blockmapFiles = @(Get-ChildItem -Path 'dist-desktop' -Filter 'Skull-Cine-*-Instalador.exe.blockmap' -File)
+          $latestYml = Join-Path 'dist-desktop' 'latest.yml'
+
+          if ($exeFiles.Count -eq 0) {
+            throw 'Instalador Skull-Cine-*-Instalador.exe não encontrado em dist-desktop.'
+          }
+          if (-not (Test-Path $latestYml)) {
+            throw 'Arquivo dist-desktop/latest.yml não encontrado.'
+          }
+
+          $assets = @($exeFiles.FullName) + @($blockmapFiles.FullName) + @($latestYml)
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets --title $tag --generate-notes --latest
+          }

@@ -242,6 +242,11 @@ export interface ServerHealth {
   torrentSupport?: boolean;
   torrentError?: string | null;
   ffmpegSupport?: boolean;
+  ffmpegDownload?: {
+    state: 'idle' | 'downloading' | 'ready' | 'error';
+    percent?: number;
+    error?: string | null;
+  };
   gpuEncoder?: string | null;
   activeTorrents?: TorrentStats[];
   cacheEntries?: number;

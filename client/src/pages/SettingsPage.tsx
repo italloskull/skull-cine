@@ -41,6 +41,16 @@ export const SettingsPage: React.FC = () => {
     return electron.onUpdateStatus?.(setUpdateStatus);
   }, []);
 
+  useEffect(() => {
+    if (serverHealth.ffmpegSupport || serverHealth.ffmpegDownload?.state !== 'downloading') {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      refreshHealth().catch(() => {});
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [serverHealth.ffmpegSupport, serverHealth.ffmpegDownload?.state, refreshHealth]);
+
   const handleCheckUpdates = async () => {
     const electron = window.electronAPI;
     if (!electron?.checkForUpdates) {
@@ -333,12 +343,26 @@ export const SettingsPage: React.FC = () => {
           </div>
           <div className="setting-row">
             <span>Decodificador Interno (FFmpeg)</span>
-            <span className={`badge ${serverHealth.ffmpegSupport ? 'badge-green' : ''}`}>
+            <span
+              className={`badge ${
+                serverHealth.ffmpegSupport
+                  ? 'badge-green'
+                  : serverHealth.ffmpegDownload?.state === 'downloading'
+                  ? 'badge-purple'
+                  : serverHealth.ffmpegDownload?.state === 'error'
+                  ? 'badge-amber'
+                  : ''
+              }`}
+            >
               {serverHealth.ffmpegSupport
                 ? serverHealth.gpuEncoder
                   ? `Ativo • GPU (${serverHealth.gpuEncoder})`
                   : 'Ativo • Remux + CPU'
-                : 'Indisponível'}
+                : serverHealth.ffmpegDownload?.state === 'downloading'
+                ? `Baixando motor interno (${serverHealth.ffmpegDownload.percent ?? 0}%)`
+                : serverHealth.ffmpegDownload?.state === 'error'
+                ? 'Erro ao baixar (tentará ao reproduzir)'
+                : 'Preparando...'}
             </span>
           </div>
           <div className="setting-row">
@@ -399,7 +423,7 @@ export const SettingsPage: React.FC = () => {
           <div className="setting-row">
             <span>Versão instalada</span>
             <span className="badge badge-purple">
-              v{updateStatus?.currentVersion || serverHealth.version || '2.0.0'}
+              v{updateStatus?.currentVersion || serverHealth.version || '2.0.1'}
             </span>
           </div>
           <div className="setting-row">
