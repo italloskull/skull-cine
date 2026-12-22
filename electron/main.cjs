@@ -279,7 +279,12 @@ if (!gotLock) {
 
       const serverEntryUrl = pathToFileURL(path.join(__dirname, '..', 'server', 'index.mjs')).href;
       const { startServer } = await import(serverEntryUrl);
-      serverHandle = await startServer({ port: 3001, dataDir, clientDistDir });
+      serverHandle = await startServer({
+        port: 3001,
+        dataDir,
+        clientDistDir,
+        onAuthComplete: () => restoreMainWindow(),
+      });
       boundPort = serverHandle.port;
 
       createMainWindow(boundPort);

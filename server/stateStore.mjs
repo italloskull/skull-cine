@@ -22,7 +22,7 @@ export function createDefaultState(port = 3001) {
           id: 'com.linvo.cinemeta',
           version: '3.0.13',
           name: 'Cinemeta',
-          description: 'Catálogo oficial de filmes e séries do Stremio com metadados do IMDb.',
+          description: 'Catálogo de filmes e séries com metadados completos do IMDb.',
           logo: 'https://v3-cinemeta.strem.io/logo.png',
           types: ['movie', 'series'],
           resources: ['catalog', 'meta', 'addon_catalog'],

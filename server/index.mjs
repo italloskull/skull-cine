@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -56,6 +57,7 @@ export async function startServer({
   port = Number.parseInt(process.env.PORT || '3001', 10),
   dataDir,
   clientDistDir = path.join(__dirname, '..', 'client', 'dist'),
+  onAuthComplete,
 } = {}) {
   if (dataDir) {
     process.env.STREMIO_DATA_DIR = dataDir;
@@ -65,8 +67,101 @@ export async function startServer({
   const app = express();
   app.use(cors());
   app.use(express.json({ limit: '10mb' }));
+  app.use(express.urlencoded({ extended: false }));
 
   const proxyCache = new Map();
+  const pendingAuthSessions = new Map();
+  const AUTH_SESSION_TTL_MS = 5 * 60 * 1000;
+  const ALLOWED_AUTH_ORIGINS = new Set([
+    'https://skull-cine-app.web.app',
+    'https://skull-cine-app.firebaseapp.com',
+  ]);
+
+  function pruneAuthSessions() {
+    const now = Date.now();
+    for (const [k, v] of pendingAuthSessions.entries()) {
+      if (now - v.createdAt > AUTH_SESSION_TTL_MS) pendingAuthSessions.delete(k);
+    }
+  }
+
+  function applyAuthCors(req, res) {
+    const origin = req.headers.origin;
+    if (origin && ALLOWED_AUTH_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+  }
+
+  app.post('/api/auth/session', (_req, res) => {
+    pruneAuthSessions();
+    const nonce = crypto.randomBytes(32).toString('hex');
+    pendingAuthSessions.set(nonce, { createdAt: Date.now(), googleIdToken: null });
+    const authUrl = `https://skull-cine-app.web.app/auth.html?port=${encodeURIComponent(String(boundPort))}&nonce=${encodeURIComponent(nonce)}`;
+    res.json({ nonce, authUrl });
+  });
+
+  app.options('/api/auth/callback', (req, res) => {
+    applyAuthCors(req, res);
+    res.sendStatus(204);
+  });
+
+  app.post('/api/auth/callback', (req, res) => {
+    applyAuthCors(req, res);
+    pruneAuthSessions();
+    const nonce = String(req.body?.nonce || '').trim();
+    const googleIdToken = String(req.body?.googleIdToken || '').trim();
+    const session = pendingAuthSessions.get(nonce);
+    if (!session || !googleIdToken) {
+      return res.status(400).json({ ok: false, error: 'Sessão de login inválida ou expirada.' });
+    }
+    session.googleIdToken = googleIdToken;
+    try {
+      onAuthComplete?.();
+    } catch {
+      // ignora erro ao focar janela
+    }
+    return res.json({ ok: true });
+  });
+
+  app.post('/api/auth/complete', (req, res) => {
+    pruneAuthSessions();
+    const nonce = String(req.body?.nonce || '').trim();
+    const googleIdToken = String(req.body?.googleIdToken || '').trim();
+    const session = pendingAuthSessions.get(nonce);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    if (!session || !googleIdToken) {
+      return res.status(400).send(
+        '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Skull Cine</title></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0c0b16;color:#f4f4fa;font-family:system-ui,sans-serif"><div style="text-align:center;padding:32px"><h2 style="color:#ff8e8b">Sessão expirada</h2><p style="color:#9e9bb8">Feche esta aba e tente entrar novamente pelo Skull Cine.</p></div></body></html>'
+      );
+    }
+    session.googleIdToken = googleIdToken;
+    try {
+      onAuthComplete?.();
+    } catch {
+      // ignora erro ao focar janela
+    }
+    return res.send(
+      '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Skull Cine</title></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0c0b16;color:#f4f4fa;font-family:system-ui,sans-serif"><div style="text-align:center;padding:32px;border:1px solid rgba(255,255,255,0.1);border-radius:18px;background:#151326"><h2 style="color:#6ee7a8;margin-top:0">Login concluído!</h2><p style="color:#dcd9ee;margin-bottom:0">Você já pode fechar esta aba e voltar para o Skull Cine.</p></div></body></html>'
+    );
+  });
+
+  app.get('/api/auth/poll', (req, res) => {
+    pruneAuthSessions();
+    const nonce = String(req.query.nonce || '').trim();
+    const session = pendingAuthSessions.get(nonce);
+    if (!session) {
+      return res.status(404).json({ ready: false, expired: true });
+    }
+    if (session.googleIdToken) {
+      const token = session.googleIdToken;
+      pendingAuthSessions.delete(nonce);
+      return res.json({ ready: true, googleIdToken: token });
+    }
+    return res.json({ ready: false });
+  });
 
   // Addon oficial embutido (Open Cinema Local)
   app.use('/addon/open-cinema', createOpenCinemaRouter());
@@ -77,7 +172,7 @@ export async function startServer({
     res.json({
       ok: true,
       name: 'Skull Cine — Local Streaming Service',
-      version: '1.9.1',
+      version: '2.0.0',
       port: boundPort,
       torrentSupport: torrent.available,
       torrentError: torrent.error || null,
@@ -128,7 +223,7 @@ export async function startServer({
     }
   });
 
-  // Proxy CORS-free para protocolo de Addons do Stremio
+  // Proxy CORS-free para Addons
   app.get('/api/proxy', async (req, res) => {
     const targetUrl = String(req.query.url || '').trim();
     if (!isAllowedHttpUrl(targetUrl)) {
@@ -150,7 +245,7 @@ export async function startServer({
       const upstream = await fetch(targetUrl, {
         signal: controller.signal,
         headers: {
-          'User-Agent': 'Stremio/5.0 (LocalService)',
+          'User-Agent': 'SkullCine/2.0 (Desktop)',
           Accept: 'application/json, text/plain, */*',
         },
       });
@@ -283,7 +378,7 @@ export async function startServer({
     try {
       const upstream = await fetch(targetUrl, {
         signal: controller.signal,
-        headers: { 'User-Agent': 'Stremio/5.0' },
+        headers: { 'User-Agent': 'SkullCine/2.0' },
       });
       if (!upstream.ok) {
         return res.status(upstream.status).send('WEBVTT\n\n');

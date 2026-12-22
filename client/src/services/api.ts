@@ -127,4 +127,17 @@ export const api = {
     if (opts?.forceCpu) params.set('forceCpu', '1');
     return `/api/transcode?${params.toString()}`;
   },
+
+  async createAuthSession(): Promise<{ nonce: string; authUrl: string }> {
+    const res = await fetch('/api/auth/session', { method: 'POST' });
+    if (!res.ok) throw new Error('Falha ao iniciar sessão de login.');
+    return res.json();
+  },
+
+  async pollAuthSession(nonce: string): Promise<{ ready: boolean; expired?: boolean; googleIdToken?: string }> {
+    const res = await fetch(`/api/auth/poll?nonce=${encodeURIComponent(nonce)}`, { cache: 'no-store' });
+    if (res.status === 404) return { ready: false, expired: true };
+    if (!res.ok) throw new Error('Falha ao verificar login.');
+    return res.json();
+  },
 };

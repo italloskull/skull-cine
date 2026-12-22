@@ -3,13 +3,16 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Calendar,
   CheckCircle2,
+  Cloud,
   Compass,
   FolderOpen,
   Home,
   Library,
+  LogOut,
   Maximize2,
   Play,
   Puzzle,
+  RefreshCw,
   Search,
   Settings,
   Sparkles,
@@ -41,7 +44,19 @@ const NAV_ITEMS = [
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { state, serverHealth } = useApp();
+  const {
+    state,
+    serverHealth,
+    user,
+    authBusy,
+    syncStatus,
+    signInWithGoogle,
+    cancelSignIn,
+    signOutUser,
+    syncNow,
+  } = useApp();
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -129,6 +144,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     const onClick = (e: MouseEvent) => {
       if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
         setDropdownOpen(false);
+      }
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setUserMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onClick);
@@ -404,6 +422,86 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             <button type="button" className="nav-ghost-btn" onClick={toggleFullscreen} title="Tela cheia">
               <Maximize2 size={18} />
             </button>
+            {user ? (
+              <div className="topbar-user-wrap" ref={userMenuRef}>
+                <button
+                  type="button"
+                  className="topbar-user-btn"
+                  title={user.displayName || user.email || 'Conta Google'}
+                  onClick={() => setUserMenuOpen((prev) => !prev)}
+                >
+                  {user.photoURL ? (
+                    <img
+                      className="topbar-user-avatar"
+                      src={user.photoURL}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <span className="topbar-user-avatar topbar-user-initial">
+                      {(user.displayName || user.email || 'G').slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                </button>
+                {userMenuOpen && (
+                  <div className="topbar-user-menu">
+                    <div className="topbar-user-header">
+                      <div className="topbar-user-name">{user.displayName || 'Conta Google'}</div>
+                      {user.email && <div className="topbar-user-email">{user.email}</div>}
+                      <div className="topbar-user-sync">
+                        <Cloud size={12} />
+                        <span>
+                          {syncStatus === 'syncing'
+                            ? 'Sincronizando...'
+                            : syncStatus === 'synced'
+                            ? 'Sincronizado na nuvem'
+                            : syncStatus === 'error'
+                            ? 'Erro ao sincronizar'
+                            : 'Nuvem ativa'}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="topbar-user-action"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        syncNow();
+                      }}
+                    >
+                      <RefreshCw size={14} />
+                      <span>Sincronizar agora</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="topbar-user-action danger"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        signOutUser();
+                      }}
+                    >
+                      <LogOut size={14} />
+                      <span>Sair</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="topbar-google-btn"
+                onClick={() => (authBusy ? cancelSignIn() : signInWithGoogle())}
+                title={authBusy ? 'Clique para cancelar o login' : 'Entrar com Google (opcional) para salvar seus dados'}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.58-5.17 3.58-8.83z"/>
+                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.88-3c-1.07.72-2.45 1.15-4.05 1.15-3.12 0-5.76-2.1-6.71-4.93H1.28v3.1A12 12 0 0 0 12 24z"/>
+                  <path fill="#FBBC05" d="M5.29 14.32a7.2 7.2 0 0 1 0-4.64v-3.1H1.28a12 12 0 0 0 0 10.84l4.01-3.1z"/>
+                  <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.43-3.43C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.58l4.01 3.1c.95-2.83 3.59-4.93 6.71-4.93z"/>
+                </svg>
+                <span>{authBusy ? 'Aguardando...' : 'Entrar'}</span>
+              </button>
+            )}
             <div
               className={`server-avatar-ring${serverHealth.ok ? ' online' : ''}`}
               title={

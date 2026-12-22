@@ -370,7 +370,7 @@ export const DiscoverPage: React.FC = () => {
         )}
       </div>
 
-      {/* Painel direito de Preview estilo Stremio 5 */}
+      {/* Painel direito de Preview */}
       {activePreview && (
         <aside className="discover-preview-panel">
           <SmartImage

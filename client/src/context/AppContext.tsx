@@ -1,5 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
 import { api } from '../services/api';
+import {
+  auth,
+  loadCloudState,
+  mapFirebaseUser,
+  mergeLocalAndCloudState,
+  saveCloudState,
+  signInWithGoogleIdToken,
+  signOutFirebase,
+  type AuthUser,
+} from '../services/firebase';
 import type {
   AddonDescriptor,
   AddonManifest,
@@ -77,6 +88,15 @@ interface AppContextValue {
   state: UserState;
   loading: boolean;
   serverHealth: ServerHealth;
+  user: AuthUser | null;
+  authLoading: boolean;
+  authBusy: boolean;
+  syncStatus: 'idle' | 'syncing' | 'synced' | 'error';
+  lastSyncedAt: string | null;
+  signInWithGoogle: () => Promise<void>;
+  cancelSignIn: () => void;
+  signOutUser: () => Promise<void>;
+  syncNow: () => Promise<void>;
   refreshHealth: () => Promise<void>;
   installAddon: (transportUrl: string, manifest: AddonManifest) => void;
   uninstallAddon: (addonId: string) => void;
@@ -104,10 +124,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [state, setState] = useState<UserState>(FALLBACK_STATE);
   const [loading, setLoading] = useState(true);
   const [serverHealth, setServerHealth] = useState<ServerHealth>({ ok: false });
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const hydratedRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
+  const cloudSaveTimerRef = useRef<number | null>(null);
+  const userRef = useRef<AuthUser | null>(null);
+  const stateRef = useRef<UserState>(FALLBACK_STATE);
+  const pollTimerRef = useRef<number | null>(null);
+  const authCancelledRef = useRef(false);
   const toastCounterRef = useRef(1);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   const toast = useCallback((text: string, tone: 'info' | 'success' | 'error' = 'info') => {
     const id = toastCounterRef.current++;
@@ -169,6 +207,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [refreshHealth]);
 
   const persistState = useCallback((next: UserState) => {
+    stateRef.current = next;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     if (!hydratedRef.current) return;
     if (saveTimerRef.current) {
@@ -179,7 +218,159 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // fallback já foi salvo no localStorage
       });
     }, 300);
+
+    const activeUser = userRef.current;
+    if (activeUser) {
+      if (cloudSaveTimerRef.current) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+      }
+      cloudSaveTimerRef.current = window.setTimeout(() => {
+        setSyncStatus('syncing');
+        saveCloudState(activeUser.uid, next)
+          .then(() => {
+            setSyncStatus('synced');
+            setLastSyncedAt(new Date().toISOString());
+          })
+          .catch(() => {
+            setSyncStatus('error');
+          });
+      }, 1200);
+    }
   }, []);
+
+  const syncWithCloud = useCallback(async (activeUser: AuthUser, notify = false) => {
+    setSyncStatus('syncing');
+    try {
+      const cloud = await loadCloudState(activeUser.uid);
+      const local = stateRef.current;
+      const merged = cloud ? mergeLocalAndCloudState(local, cloud) : local;
+      stateRef.current = merged;
+      setState(merged);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+      api.saveState(merged).catch(() => {});
+      await saveCloudState(activeUser.uid, merged);
+      setSyncStatus('synced');
+      setLastSyncedAt(new Date().toISOString());
+      if (notify) {
+        toast('Dados sincronizados com sua conta Google!', 'success');
+      }
+    } catch {
+      setSyncStatus('error');
+      if (notify) {
+        toast('Não foi possível sincronizar com a nuvem agora.', 'error');
+      }
+    }
+  }, [toast]);
+
+  // Monitora login Google opcional (não bloqueia o uso sem conta)
+  useEffect(() => {
+    if (loading) return;
+    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+      const mapped = mapFirebaseUser(fbUser);
+      setUser(mapped);
+      userRef.current = mapped;
+      setAuthLoading(false);
+      if (mapped) {
+        syncWithCloud(mapped, false);
+      } else {
+        setSyncStatus('idle');
+      }
+    });
+    return unsubscribe;
+  }, [loading, syncWithCloud]);
+
+  const cancelSignIn = useCallback(() => {
+    authCancelledRef.current = true;
+    if (pollTimerRef.current) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    setAuthBusy(false);
+  }, []);
+
+  const signInWithGoogle = useCallback(async () => {
+    if (authBusy) return;
+    authCancelledRef.current = false;
+    setAuthBusy(true);
+    try {
+      const { nonce, authUrl } = await api.createAuthSession();
+      if (window.electronAPI?.openExternal) {
+        await window.electronAPI.openExternal(authUrl);
+      } else {
+        window.open(authUrl, '_blank', 'noopener,noreferrer');
+      }
+      toast('Conclua o login com Google no navegador.', 'info');
+
+      const startedAt = Date.now();
+      await new Promise<void>((resolve, reject) => {
+        pollTimerRef.current = window.setInterval(async () => {
+          if (authCancelledRef.current) {
+            if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+            pollTimerRef.current = null;
+            resolve();
+            return;
+          }
+          if (Date.now() - startedAt > 3 * 60 * 1000) {
+            if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+            pollTimerRef.current = null;
+            reject(new Error('Tempo limite para login expirado.'));
+            return;
+          }
+          try {
+            const res = await api.pollAuthSession(nonce);
+            if (res.expired) {
+              if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+              pollTimerRef.current = null;
+              reject(new Error('Sessão de login expirada.'));
+              return;
+            }
+            if (res.ready && res.googleIdToken) {
+              if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+              pollTimerRef.current = null;
+              const signedUser = await signInWithGoogleIdToken(res.googleIdToken);
+              setUser(signedUser);
+              userRef.current = signedUser;
+              toast(
+                `Conectado como ${signedUser.displayName || signedUser.email || 'Google'} • Dados sincronizados na nuvem!`,
+                'success'
+              );
+              resolve();
+            }
+          } catch (err) {
+            if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+            pollTimerRef.current = null;
+            reject(err);
+          }
+        }, 1200);
+      });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Falha ao entrar com Google.', 'error');
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [authBusy, toast]);
+
+  const signOutUser = useCallback(async () => {
+    try {
+      if (cloudSaveTimerRef.current) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+        cloudSaveTimerRef.current = null;
+      }
+      await signOutFirebase();
+      setUser(null);
+      userRef.current = null;
+      setSyncStatus('idle');
+      setLastSyncedAt(null);
+      toast('Você saiu da conta Google. Seus dados locais continuam salvos aqui.', 'info');
+    } catch {
+      toast('Não foi possível sair da conta agora.', 'error');
+    }
+  }, [toast]);
+
+  const syncNow = useCallback(async () => {
+    if (!userRef.current) return;
+    await syncWithCloud(userRef.current, true);
+  }, [syncWithCloud]);
 
   const updateState = useCallback(
     (updater: (prev: UserState) => UserState) => {
@@ -458,6 +649,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         state,
         loading,
         serverHealth,
+        user,
+        authLoading,
+        authBusy,
+        syncStatus,
+        lastSyncedAt,
+        signInWithGoogle,
+        cancelSignIn,
+        signOutUser,
+        syncNow,
         refreshHealth,
         installAddon,
         uninstallAddon,

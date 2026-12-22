@@ -36,7 +36,7 @@ export async function fetchManifest(rawUrl: string): Promise<{ transportUrl: str
   const transportUrl = normalizeManifestUrl(rawUrl);
   const manifest = await api.proxyJson<AddonManifest>(transportUrl);
   if (!manifest || !manifest.id || !manifest.name || !Array.isArray(manifest.resources)) {
-    throw new Error('O arquivo retornado não é um manifest.json válido do Stremio.');
+    throw new Error('O arquivo retornado não é um manifest.json válido de addon.');
   }
   return {
     transportUrl,

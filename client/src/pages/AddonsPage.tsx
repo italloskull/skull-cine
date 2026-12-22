@@ -19,7 +19,7 @@ const SUGGESTED_ADDONS = [
   {
     name: 'Cinemeta',
     url: 'https://v3-cinemeta.strem.io/manifest.json',
-    description: 'Catálogo oficial de filmes e séries do Stremio com metadados do IMDb.',
+    description: 'Catálogo de filmes e séries com metadados completos do IMDb.',
   },
   {
     name: 'OpenSubtitles v3',
@@ -101,7 +101,7 @@ export const AddonsPage: React.FC = () => {
         <div>
           <h1 className="page-title">Addons</h1>
           <p className="page-subtitle">
-            Compatível com o protocolo oficial de Addons do Stremio (<code>manifest.json</code> e links <code>stremio://</code>).
+            Instale extensões compatíveis via <code>manifest.json</code> para catálogos, streams e legendas.
           </p>
         </div>
 
@@ -225,7 +225,7 @@ export const AddonsPage: React.FC = () => {
           <div className="notice-banner" style={{ borderColor: 'rgba(123,91,245,0.4)', background: 'rgba(123,91,245,0.1)', color: '#ded6ff' }}>
             <Info size={18} />
             <span>
-              Você pode instalar qualquer addon oficial ou comunitário do Stremio colando a URL do <code>manifest.json</code> (ou link <code>stremio://</code>) no botão <strong>+ Instalar Addon por URL</strong>.
+              Você pode instalar qualquer addon compatível colando a URL do <code>manifest.json</code> no botão <strong>+ Instalar Addon por URL</strong>.
             </span>
           </div>
 
@@ -266,7 +266,7 @@ export const AddonsPage: React.FC = () => {
         <div className="modal-backdrop" onClick={() => setInstallOpen(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>Instalar Addon do Stremio</h3>
+              <h3>Instalar Addon</h3>
               <button type="button" className="icon-btn" onClick={() => setInstallOpen(false)}>
                 <X size={16} />
               </button>
@@ -277,7 +277,7 @@ export const AddonsPage: React.FC = () => {
                 type="text"
                 className="text-field"
                 style={{ flex: 1 }}
-                placeholder="https://exemplo.com/manifest.json ou stremio://..."
+                placeholder="https://exemplo.com/manifest.json"
                 value={addonUrl}
                 onChange={(e) => setAddonUrl(e.target.value)}
                 autoFocus

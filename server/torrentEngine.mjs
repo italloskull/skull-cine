@@ -159,7 +159,7 @@ export async function getOrCreateEngine({ infoHash, magnet, sources = [] }) {
     ? String(magnet).replace(/urn%3Abtih%3A/gi, 'urn:btih:')
     : buildMagnetFromHash(resolvedHash, sources);
 
-  const tmpBase = path.join(os.tmpdir(), 'o-stremio-so-que-melhor-torrents');
+  const tmpBase = path.join(os.tmpdir(), 'skull-cine-torrents');
   const engine = factory(rawMagnet, {
     tmp: tmpBase,
     path: path.join(tmpBase, resolvedHash),

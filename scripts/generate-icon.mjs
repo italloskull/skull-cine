@@ -105,7 +105,7 @@ function renderIconRgba(size) {
           const dist = roundedRectSdf(u, v, 0.5, 0.5, 0.44, 0.44, 0.19);
           if (dist > 0) continue;
 
-          // Gradiente roxo Stremio (#5d38f5 -> #a382ff)
+          // Gradiente roxo (#5d38f5 -> #a382ff)
           const t = Math.max(0, Math.min(1, u * 0.55 + v * 0.45));
           let r = 93 + (163 - 93) * t;
           let g = 56 + (130 - 56) * t;
@@ -117,7 +117,7 @@ function renderIconRgba(size) {
           g = g + (255 - g) * sheen;
           b = b + (255 - b) * sheen;
 
-          // Losango geométrico sutil estilo Stremio
+          // Losango geométrico sutil
           const diamond = Math.abs(u - 0.5) + Math.abs(v - 0.5);
           if (diamond >= 0.305 && diamond <= 0.345) {
             r = r + (255 - r) * 0.88;

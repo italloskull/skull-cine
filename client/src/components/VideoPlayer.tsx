@@ -1070,7 +1070,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         </div>
       )}
 
-      {/* Toast flutuante estilo Stremio (canto superior direito) */}
+      {/* Toast flutuante (canto superior direito) */}
       {playerBanner && (
         <div className="player-stremio-toast">
           <Check size={18} color="#22b365" strokeWidth={2.6} style={{ flexShrink: 0, marginTop: 1 }} />
@@ -1135,7 +1135,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         </div>
       )}
 
-      {/* Aba meia-lua direita estilo Stremio */}
+      {/* Aba meia-lua direita */}
       {(episodes.length > 0 || streamsList.length > 1) && popover !== 'episodes' && (
         <button
           type="button"
