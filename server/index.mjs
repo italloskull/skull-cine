@@ -77,7 +77,7 @@ export async function startServer({
     res.json({
       ok: true,
       name: 'Skull Cine — Local Streaming Service',
-      version: '1.9.0',
+      version: '1.9.1',
       port: boundPort,
       torrentSupport: torrent.available,
       torrentError: torrent.error || null,
