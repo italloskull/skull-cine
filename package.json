@@ -49,7 +49,8 @@
     "publish": {
       "provider": "github",
       "owner": "italloskull",
-      "repo": "skull-cine"
+      "repo": "skull-cine",
+      "releaseType": "release"
     },
     "win": {
       "target": [
