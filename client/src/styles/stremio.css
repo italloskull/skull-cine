@@ -2077,6 +2077,10 @@ textarea {
   display: flex;
   align-items: center;
   cursor: pointer;
+  touch-action: none;
+}
+.player-progress-wrap.scrubbing {
+  cursor: grabbing;
 }
 .player-progress-bg {
   width: 100%;
@@ -2087,7 +2091,8 @@ textarea {
   overflow: hidden;
   transition: height 0.15s ease;
 }
-.player-progress-wrap:hover .player-progress-bg {
+.player-progress-wrap:hover .player-progress-bg,
+.player-progress-wrap.scrubbing .player-progress-bg {
   height: 6px;
 }
 .player-progress-buffer {
@@ -2117,8 +2122,9 @@ textarea {
   pointer-events: none;
   transition: transform 0.12s ease;
 }
-.player-progress-wrap:hover .player-progress-thumb {
-  transform: translate(-50%, -50%) scale(1.2);
+.player-progress-wrap:hover .player-progress-thumb,
+.player-progress-wrap.scrubbing .player-progress-thumb {
+  transform: translate(-50%, -50%) scale(1.25);
 }
 .player-hover-tooltip {
   position: absolute;
@@ -2728,6 +2734,83 @@ textarea {
 .app-shell.is-electron .rail a,
 .app-shell.is-electron .rail button {
   -webkit-app-region: no-drag;
+}
+.player-root.is-electron:not(.is-fullscreen) .player-top {
+  -webkit-app-region: drag;
+}
+.player-root.is-electron .player-top button,
+.player-root.is-electron .player-top a,
+.player-root.is-electron .player-top input,
+.player-root.is-electron .player-top select {
+  -webkit-app-region: no-drag;
+}
+.player-root.is-electron.is-fullscreen .player-top {
+  -webkit-app-region: no-drag;
+}
+
+/* Addon Sharing & Pack Import */
+.addon-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.share-code-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #0d0b18;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.share-code-text {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--text-muted);
+  word-break: break-all;
+  max-height: 74px;
+  overflow-y: auto;
+}
+.share-preview-box {
+  background: #0d0b18;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.share-pack-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.share-pack-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+}
+.share-pack-row input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 /* Re-include icon-btn for modals/calendar */

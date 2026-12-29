@@ -1,6 +1,6 @@
 {
   "name": "skull-cine",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",

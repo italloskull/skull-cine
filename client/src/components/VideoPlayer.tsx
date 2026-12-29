@@ -173,6 +173,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const probeDoneForUrlRef = useRef<string>('');
   const probeAttemptsRef = useRef<number>(0);
   const probeRetryTimerRef = useRef<number | null>(null);
+  const progressWrapRef = useRef<HTMLDivElement>(null);
+  const isScrubbingRef = useRef(false);
+  const scrubTimeRef = useRef<number | null>(null);
 
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(true);
@@ -184,11 +187,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [duration, setDuration] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
   const [hoverInfo, setHoverInfo] = useState<{ pct: number; time: number } | null>(null);
+  const [scrubTime, setScrubTime] = useState<number | null>(null);
   const [volume, setVolume] = useState(state.settings.defaultVolume ?? 1);
   const [muted, setMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(state.settings.playbackRate ?? 1);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const isElectron = Boolean(window.electronAPI?.isElectron);
   const [popover, setPopover] = useState<PlayerPopover>(null);
   const [playerBanner, setPlayerBanner] = useState<{ title: string; subtitle: string } | null>(null);
   const [copiedHash, setCopiedHash] = useState(false);
@@ -311,6 +316,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     return undefined;
   }, [stream.infoHash, magnetOverride]);
 
+  // Libera o torrent automaticamente ao sair do filme ou trocar de fonte
+  useEffect(() => {
+    if (!infoHash) return;
+    return () => {
+      api.releaseTorrent(infoHash);
+    };
+  }, [infoHash]);
+
   const resolvedSource = useMemo(() => {
     if (infoHash || magnetOverride) {
       return {
@@ -356,7 +369,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     setControlsVisible(true);
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     hideTimerRef.current = window.setTimeout(() => {
-      if (popover === null) setControlsVisible(false);
+      if (popover === null && !isScrubbingRef.current) setControlsVisible(false);
     }, 3400);
   }, [popover]);
 
@@ -871,18 +884,62 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     );
   };
 
-  const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!displayDuration) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    seekToTime(ratio * displayDuration);
+  const getProgressPosFromClientX = (clientX: number) => {
+    const el = progressWrapRef.current;
+    if (!el || !displayDuration) return null;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width) return null;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return { ratio, time: ratio * displayDuration };
   };
 
-  const handleProgressHover = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!displayDuration) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    setHoverInfo({ pct: ratio * 100, time: ratio * displayDuration });
+  const handleProgressPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !displayDuration) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const pos = getProgressPosFromClientX(e.clientX);
+    if (!pos) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    isScrubbingRef.current = true;
+    scrubTimeRef.current = pos.time;
+    setScrubTime(pos.time);
+    setHoverInfo({ pct: pos.ratio * 100, time: pos.time });
+    showControls();
+  };
+
+  const handleProgressPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const pos = getProgressPosFromClientX(e.clientX);
+    if (!pos) return;
+    setHoverInfo({ pct: pos.ratio * 100, time: pos.time });
+    if (isScrubbingRef.current) {
+      scrubTimeRef.current = pos.time;
+      setScrubTime(pos.time);
+      showControls();
+    }
+  };
+
+  const finishProgressScrub = (e: React.PointerEvent<HTMLDivElement>, commit: boolean) => {
+    if (!isScrubbingRef.current) return;
+    isScrubbingRef.current = false;
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    const finalTime = getProgressPosFromClientX(e.clientX)?.time ?? scrubTimeRef.current;
+    scrubTimeRef.current = null;
+    setScrubTime(null);
+    if (commit && finalTime !== null) {
+      seekToTime(finalTime);
+    }
+  };
+
+  const handleProgressPointerLeave = () => {
+    if (!isScrubbingRef.current) {
+      setHoverInfo(null);
+    }
   };
 
   const handleLocalSubtitleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -928,7 +985,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       .join('\n');
   }, [cues, displayTime, selectedSubUrl, subOffset]);
 
-  const progressPct = displayDuration > 0 ? Math.min(100, (displayTime / displayDuration) * 100) : 0;
+  const shownTime = scrubTime !== null ? scrubTime : displayTime;
+  const progressPct = displayDuration > 0 ? Math.min(100, (shownTime / displayDuration) * 100) : 0;
   const bufferedPct =
     displayDuration > 0
       ? Math.min(100, ((isUsingFfmpeg ? engineOffset + bufferedEnd : bufferedEnd) / displayDuration) * 100)
@@ -945,7 +1003,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   return (
     <div
       ref={rootRef}
-      className={`player-root${controlsVisible || !hasFirstFrame || popover ? '' : ' controls-hidden'}`}
+      className={`player-root${isElectron ? ' is-electron' : ''}${isFullscreen ? ' is-fullscreen' : ''}${controlsVisible || !hasFirstFrame || popover || scrubTime !== null ? '' : ' controls-hidden'}`}
       onMouseMove={showControls}
       onClick={(e) => {
         if (e.target === videoRef.current) {
@@ -1672,9 +1730,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       )}
 
       {/* === OSD CONTROLS === */}
-      <div className={`player-osd${controlsVisible || !hasFirstFrame || popover ? '' : ' hidden'}`}>
+      <div className={`player-osd${controlsVisible || !hasFirstFrame || popover || scrubTime !== null ? '' : ' hidden'}`}>
         <div className="player-top">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
             <button
               type="button"
               className="player-btn"
@@ -1700,13 +1758,17 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
         <div className="player-bottom">
           <div className="player-seek-row">
-            <span className="player-time-edge">{formatTimeHMS(displayTime)}</span>
+            <span className="player-time-edge">{formatTimeHMS(shownTime)}</span>
 
             <div
-              className="player-progress-wrap"
-              onClick={handleSeek}
-              onMouseMove={handleProgressHover}
-              onMouseLeave={() => setHoverInfo(null)}
+              ref={progressWrapRef}
+              className={`player-progress-wrap${scrubTime !== null ? ' scrubbing' : ''}`}
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={handleProgressPointerDown}
+              onPointerMove={handleProgressPointerMove}
+              onPointerUp={(e) => finishProgressScrub(e, true)}
+              onPointerCancel={(e) => finishProgressScrub(e, false)}
+              onPointerLeave={handleProgressPointerLeave}
             >
               {hoverInfo && (
                 <div className="player-hover-tooltip" style={{ left: `${hoverInfo.pct}%` }}>

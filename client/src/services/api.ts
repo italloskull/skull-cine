@@ -72,6 +72,19 @@ export const api = {
     await fetch('/api/torrent/clear', { method: 'POST' });
   },
 
+  releaseTorrent(infoHash: string): void {
+    if (!infoHash) return;
+    const url = `/api/torrent/release?infoHash=${encodeURIComponent(infoHash)}`;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+        if (navigator.sendBeacon(url)) return;
+      }
+    } catch {
+      // fallback abaixo
+    }
+    fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
+  },
+
   async clearCache(): Promise<void> {
     await fetch('/api/cache/clear', { method: 'POST' });
   },

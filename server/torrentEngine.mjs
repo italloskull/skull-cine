@@ -1,8 +1,16 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v', '.ts']);
-const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+const GB_BYTES = 1024 * 1024 * 1024;
+const DEFAULT_CACHE_MAX_GB = 2;
+const MAX_ALLOWED_CACHE_GB = 50;
+
+export const TORRENT_CACHE_DIR = path.join(os.tmpdir(), 'skull-cine-torrents');
+export const LEGACY_CACHE_DIR = path.join(os.tmpdir(), 'o-stremio-so-que-melhor-torrents');
 
 const MIME_BY_EXT = {
   '.mp4': 'video/mp4',
@@ -17,8 +25,185 @@ const MIME_BY_EXT = {
 let torrentStreamFactory = null;
 let loadAttempted = false;
 let loadError = null;
+let cacheMaxBytes = DEFAULT_CACHE_MAX_GB * GB_BYTES;
+let evictInFlight = null;
 
 const engines = new Map();
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function normalizeCacheGB(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return DEFAULT_CACHE_MAX_GB;
+  return Math.min(MAX_ALLOWED_CACHE_GB, num);
+}
+
+export function getTorrentCacheLimitGB() {
+  return Math.round((cacheMaxBytes / GB_BYTES) * 100) / 100;
+}
+
+export function setTorrentCacheLimitGB(gb) {
+  const safeGb = normalizeCacheGB(gb);
+  cacheMaxBytes = Math.round(safeGb * GB_BYTES);
+  enforceDiskCacheLimit().catch(() => {});
+  return getTorrentCacheLimitGB();
+}
+
+async function rmWithRetry(targetPath, attempts = 5) {
+  for (let i = 1; i <= attempts; i += 1) {
+    try {
+      await fsp.rm(targetPath, { recursive: true, force: true });
+      return true;
+    } catch (err) {
+      const code = err?.code;
+      const retryable = code === 'EBUSY' || code === 'EPERM' || code === 'ENOTEMPTY';
+      if (!retryable || i === attempts) {
+        return false;
+      }
+      await sleep(180 * i);
+    }
+  }
+  return false;
+}
+
+async function getPathSizeBytes(targetPath) {
+  try {
+    const stat = await fsp.lstat(targetPath);
+    if (!stat.isDirectory()) return stat.size;
+    const entries = await fsp.readdir(targetPath, { withFileTypes: true });
+    let total = 0;
+    for (const entry of entries) {
+      total += await getPathSizeBytes(path.join(targetPath, entry.name));
+    }
+    return total;
+  } catch {
+    return 0;
+  }
+}
+
+async function isActiveEntryName(name, protectedSet) {
+  const lower = name.toLowerCase();
+  for (const hash of protectedSet) {
+    if (lower === hash || lower === `${hash}.torrent`) return true;
+  }
+  return false;
+}
+
+async function runEnforceDiskCacheLimit(protectedHashes = new Set()) {
+  const protectedSet = new Set();
+  for (const h of engines.keys()) protectedSet.add(h.toLowerCase());
+  for (const h of protectedHashes) {
+    if (h) protectedSet.add(String(h).toLowerCase());
+  }
+
+  let dirEntries;
+  try {
+    dirEntries = await fsp.readdir(TORRENT_CACHE_DIR, { withFileTypes: true });
+  } catch {
+    return;
+  }
+
+  const activeItems = [];
+  const inactiveItems = [];
+
+  for (const dirent of dirEntries) {
+    const fullPath = path.join(TORRENT_CACHE_DIR, dirent.name);
+    let stat;
+    try {
+      stat = await fsp.lstat(fullPath);
+    } catch {
+      continue;
+    }
+    const size = await getPathSizeBytes(fullPath);
+    const active = await isActiveEntryName(dirent.name, protectedSet);
+    const item = {
+      name: dirent.name,
+      fullPath,
+      size,
+      mtimeMs: stat.mtimeMs || 0,
+      active,
+    };
+    if (active) activeItems.push(item);
+    else inactiveItems.push(item);
+  }
+
+  if (cacheMaxBytes === 0) {
+    for (const item of inactiveItems) {
+      await rmWithRetry(item.fullPath);
+    }
+    return;
+  }
+
+  let totalBytes = 0;
+  for (const item of activeItems) totalBytes += item.size;
+  for (const item of inactiveItems) totalBytes += item.size;
+
+  if (totalBytes <= cacheMaxBytes) return;
+
+  // LRU: remove os itens inativos mais antigos primeiro até caber na cota
+  inactiveItems.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  for (const item of inactiveItems) {
+    if (totalBytes <= cacheMaxBytes) break;
+    const removed = await rmWithRetry(item.fullPath);
+    if (removed) {
+      totalBytes = Math.max(0, totalBytes - item.size);
+    }
+  }
+}
+
+export function enforceDiskCacheLimit(protectedHashes = new Set()) {
+  const run = async () => {
+    try {
+      await runEnforceDiskCacheLimit(protectedHashes);
+    } catch {
+      // ignora erro de leitura/remoção transitória
+    }
+  };
+  if (evictInFlight) {
+    evictInFlight = evictInFlight.then(run, run);
+  } else {
+    evictInFlight = run();
+  }
+  const current = evictInFlight;
+  current.finally(() => {
+    if (evictInFlight === current) evictInFlight = null;
+  });
+  return current;
+}
+
+export async function getTorrentCacheStats() {
+  let usedBytes = 0;
+  let folderCount = 0;
+  try {
+    const entries = await fsp.readdir(TORRENT_CACHE_DIR, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(TORRENT_CACHE_DIR, entry.name);
+      usedBytes += await getPathSizeBytes(fullPath);
+      if (entry.isDirectory()) folderCount += 1;
+    }
+  } catch {
+    // pasta ainda não criada
+  }
+  return {
+    usedBytes,
+    maxBytes: cacheMaxBytes,
+    maxSizeGB: getTorrentCacheLimitGB(),
+    path: TORRENT_CACHE_DIR,
+    folderCount,
+  };
+}
+
+export async function initTorrentCacheCleanup(maxSizeGB) {
+  if (maxSizeGB !== undefined && maxSizeGB !== null) {
+    cacheMaxBytes = Math.round(normalizeCacheGB(maxSizeGB) * GB_BYTES);
+  }
+  if (fs.existsSync(LEGACY_CACHE_DIR)) {
+    await rmWithRetry(LEGACY_CACHE_DIR);
+  }
+  await enforceDiskCacheLimit();
+}
 
 async function ensureTorrentStream() {
   if (loadAttempted) return torrentStreamFactory;
@@ -117,24 +302,48 @@ function pickVideoFile(engine, fileIdx) {
   return best || files[0];
 }
 
-function destroyEntry(hash) {
+function destroyEngineInstance(engine) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, 2500);
+    try {
+      engine.destroy(() => finish());
+    } catch {
+      finish();
+    }
+  });
+}
+
+async function destroyEntry(hash, { removeFromDisk = false, skipEnforce = false } = {}) {
   const entry = engines.get(hash);
   if (!entry) return;
   engines.delete(hash);
-  try {
-    entry.engine.destroy(() => {});
-  } catch {
-    // ignore cleanup errors
+  await destroyEngineInstance(entry.engine);
+  if (removeFromDisk || cacheMaxBytes === 0) {
+    await rmWithRetry(entry.dirPath);
+    await rmWithRetry(path.join(TORRENT_CACHE_DIR, `${hash}.torrent`));
+  } else if (!skipEnforce) {
+    await enforceDiskCacheLimit();
   }
 }
 
 setInterval(() => {
   const now = Date.now();
+  const expired = [];
   for (const [hash, entry] of engines.entries()) {
     if (now - entry.lastAccess > IDLE_TIMEOUT_MS) {
-      destroyEntry(hash);
+      expired.push(hash);
     }
   }
+  Promise.all(expired.map((hash) => destroyEntry(hash, { skipEnforce: true })))
+    .then(() => enforceDiskCacheLimit())
+    .catch(() => {});
 }, 60 * 1000).unref();
 
 export async function getOrCreateEngine({ infoHash, magnet, sources = [] }) {
@@ -155,14 +364,21 @@ export async function getOrCreateEngine({ infoHash, magnet, sources = [] }) {
     return existing;
   }
 
+  // Mantém apenas 1 torrent ativo por vez para evitar downloads paralelos enchendo o SSD
+  const otherHashes = Array.from(engines.keys()).filter((h) => h !== resolvedHash);
+  if (otherHashes.length > 0) {
+    await Promise.all(otherHashes.map((h) => destroyEntry(h, { skipEnforce: true })));
+    await enforceDiskCacheLimit(new Set([resolvedHash]));
+  }
+
   const rawMagnet = magnet && String(magnet).startsWith('magnet:')
     ? String(magnet).replace(/urn%3Abtih%3A/gi, 'urn:btih:')
     : buildMagnetFromHash(resolvedHash, sources);
 
-  const tmpBase = path.join(os.tmpdir(), 'skull-cine-torrents');
+  const dirPath = path.join(TORRENT_CACHE_DIR, resolvedHash);
   const engine = factory(rawMagnet, {
-    tmp: tmpBase,
-    path: path.join(tmpBase, resolvedHash),
+    tmp: TORRENT_CACHE_DIR,
+    path: dirPath,
     connections: 100,
     uploads: 10,
     verify: false,
@@ -170,6 +386,7 @@ export async function getOrCreateEngine({ infoHash, magnet, sources = [] }) {
 
   const entry = {
     infoHash: resolvedHash,
+    dirPath,
     engine,
     ready: false,
     lastAccess: Date.now(),
@@ -188,6 +405,14 @@ export async function getOrCreateEngine({ infoHash, magnet, sources = [] }) {
 
   engines.set(resolvedHash, entry);
   return entry;
+}
+
+export async function releaseTorrent(infoHash) {
+  const cleanHash = String(infoHash || '').trim().toLowerCase();
+  if (!cleanHash) return;
+  if (engines.has(cleanHash)) {
+    await destroyEntry(cleanHash);
+  }
 }
 
 export function getEngineStats(infoHash) {
@@ -220,10 +445,18 @@ export function listActiveTorrents() {
   return Array.from(engines.keys()).map((hash) => getEngineStats(hash)).filter(Boolean);
 }
 
-export function destroyAllTorrents() {
-  for (const hash of Array.from(engines.keys())) {
-    destroyEntry(hash);
-  }
+export async function destroyAllTorrents() {
+  const hashes = Array.from(engines.keys());
+  await Promise.all(hashes.map((hash) => destroyEntry(hash, { skipEnforce: true })));
+  await enforceDiskCacheLimit();
+}
+
+export async function clearAllTorrentCache() {
+  const hashes = Array.from(engines.keys());
+  await Promise.all(hashes.map((hash) => destroyEntry(hash, { removeFromDisk: true, skipEnforce: true })));
+  await rmWithRetry(TORRENT_CACHE_DIR);
+  await rmWithRetry(LEGACY_CACHE_DIR);
+  return getTorrentCacheStats();
 }
 
 export async function handleTorrentStreamRequest(req, res) {

@@ -27,6 +27,7 @@ import {
   isMagnetUrl,
   searchAcrossAddons,
 } from '../services/addonClient';
+import { isSharedAddonsInput } from '../utils/addonShare';
 import type { MetaPreview, PlayerLaunchState } from '../types/stremio';
 import type { UpdateStatusPayload } from '../types/electron';
 
@@ -72,6 +73,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const trimmed = query.trim();
   const isMagnet = isMagnetUrl(trimmed);
   const isDirectUrl = isDirectVideoUrl(trimmed);
+  const isAddonShare = isSharedAddonsInput(trimmed);
 
   // Deep link stremio://
   useEffect(() => {
@@ -155,7 +157,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   // Busca instantânea (debounce 350ms)
   useEffect(() => {
-    if (!dropdownOpen || trimmed.length < 2 || isMagnet || isDirectUrl) {
+    if (!dropdownOpen || trimmed.length < 2 || isMagnet || isDirectUrl || isAddonShare) {
       setInstantResults([]);
       setSearching(false);
       return;
@@ -191,7 +193,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [trimmed, dropdownOpen, isMagnet, isDirectUrl, state.addons]);
+  }, [trimmed, dropdownOpen, isMagnet, isDirectUrl, isAddonShare, state.addons]);
+
+  const handleAddonShareLaunch = () => {
+    setDropdownOpen(false);
+    setQuery('');
+    navigate(`/addons?install=${encodeURIComponent(trimmed)}`);
+  };
 
   const handleDirectLaunch = () => {
     setDropdownOpen(false);
@@ -216,6 +224,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!trimmed) return;
+    if (isAddonShare) {
+      handleAddonShareLaunch();
+      return;
+    }
     if (isMagnet || isDirectUrl) {
       handleDirectLaunch();
       return;
@@ -322,7 +334,22 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
             {showDropdown && (
               <div className="search-dropdown">
-                {isMagnet || isDirectUrl ? (
+                {isAddonShare ? (
+                  <button type="button" className="search-dropdown-action" onClick={handleAddonShareLaunch}>
+                    <Puzzle size={16} />
+                    <div style={{ minWidth: 0, textAlign: 'left' }}>
+                      <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                        Instalar addon(s) no Skull Cine
+                      </div>
+                      <div
+                        className="search-result-sub"
+                        style={{ maxWidth: 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                      >
+                        {trimmed}
+                      </div>
+                    </div>
+                  </button>
+                ) : isMagnet || isDirectUrl ? (
                   <button type="button" className="search-dropdown-action" onClick={handleDirectLaunch}>
                     <Play size={16} fill="currentColor" />
                     <div style={{ minWidth: 0, textAlign: 'left' }}>

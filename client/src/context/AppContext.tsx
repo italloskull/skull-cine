@@ -36,6 +36,7 @@ const FALLBACK_SETTINGS: UserSettings = {
   defaultVolume: 1,
   playbackRate: 1,
   preferredQuality: '1080p',
+  cacheMaxSizeGB: 2,
 };
 
 const FALLBACK_STATE: UserState = {

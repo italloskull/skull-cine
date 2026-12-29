@@ -15,6 +15,11 @@ import {
   getEngineStats,
   listActiveTorrents,
   destroyAllTorrents,
+  initTorrentCacheCleanup,
+  setTorrentCacheLimitGB,
+  releaseTorrent,
+  getTorrentCacheStats,
+  clearAllTorrentCache,
 } from './torrentEngine.mjs';
 import {
   isFfmpegSupported,
@@ -181,7 +186,11 @@ export async function startServer({
 
   // Status de saúde do servidor local
   app.get('/api/health', async (_req, res) => {
-    const [torrent, ffmpeg] = await Promise.all([isTorrentSupported(), isFfmpegSupported()]);
+    const [torrent, ffmpeg, torrentCache] = await Promise.all([
+      isTorrentSupported(),
+      isFfmpegSupported(),
+      getTorrentCacheStats(),
+    ]);
     res.json({
       ok: true,
       name: 'Skull Cine — Local Streaming Service',
@@ -189,6 +198,7 @@ export async function startServer({
       port: boundPort,
       torrentSupport: torrent.available,
       torrentError: torrent.error || null,
+      torrentCache,
       ffmpegSupport: ffmpeg.available,
       ffmpegDownload: ffmpeg.download,
       gpuEncoder: ffmpeg.gpuEncoder || null,
@@ -231,6 +241,9 @@ export async function startServer({
         return res.status(400).json({ error: 'Payload de estado inválido.' });
       }
       const saved = await saveState(req.body, dataDir);
+      if (typeof req.body?.settings?.cacheMaxSizeGB === 'number') {
+        setTorrentCacheLimitGB(req.body.settings.cacheMaxSizeGB);
+      }
       return res.json({ ok: true, updatedAt: new Date().toISOString(), state: saved });
     } catch (err) {
       return res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao salvar estado.' });
@@ -420,9 +433,15 @@ export async function startServer({
     return res.json({ active: true, ...stats });
   });
 
-  app.post('/api/torrent/clear', (_req, res) => {
-    destroyAllTorrents();
+  app.post('/api/torrent/release', async (req, res) => {
+    const infoHash = String(req.query.infoHash || req.body?.infoHash || '').trim();
+    await releaseTorrent(infoHash);
     res.json({ ok: true });
+  });
+
+  app.post('/api/torrent/clear', async (_req, res) => {
+    const torrentCache = await clearAllTorrentCache();
+    res.json({ ok: true, torrentCache });
   });
 
   // Limpeza de cache do proxy
@@ -607,6 +626,10 @@ export async function startServer({
   const address = server.address();
   boundPort = typeof address === 'object' && address ? address.port : port;
 
+  loadState(boundPort, dataDir)
+    .then((initialState) => initTorrentCacheCleanup(initialState?.settings?.cacheMaxSizeGB))
+    .catch(() => initTorrentCacheCleanup(undefined).catch(() => {}));
+
   isFfmpegSupported()
     .then((info) => {
       if (!info.available) {
@@ -626,8 +649,11 @@ export async function startServer({
   const close = () =>
     new Promise((resolve) => {
       killAllTranscodes();
-      destroyAllTorrents();
-      server.close(() => resolve());
+      Promise.race([destroyAllTorrents(), new Promise((r) => setTimeout(r, 4000))])
+        .catch(() => {})
+        .finally(() => {
+          server.close(() => resolve());
+        });
     });
 
   return { server, port: boundPort, close };

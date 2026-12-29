@@ -149,6 +149,7 @@ export function createDefaultState(port = 3001) {
       defaultVolume: 1,
       playbackRate: 1,
       preferredQuality: '1080p',
+      cacheMaxSizeGB: 2,
     },
   };
 }

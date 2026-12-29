@@ -4,6 +4,14 @@ import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 import type { UpdateStatusPayload } from '../types/electron';
 
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  const gb = bytes / (1024 * 1024 * 1024);
+  if (gb >= 1) return `${gb.toFixed(2).replace('.', ',')} GB`;
+  const mb = bytes / (1024 * 1024);
+  return `${mb < 10 ? mb.toFixed(1).replace('.', ',') : Math.round(mb)} MB`;
+}
+
 function hexToRgba(hex: string, opacity: number): string {
   const clean = hex.replace('#', '');
   const r = Number.parseInt(clean.slice(0, 2) || '00', 16);
@@ -369,6 +377,44 @@ export const SettingsPage: React.FC = () => {
             <span>Torrents ativos</span>
             <span>{serverHealth.activeTorrents?.length || 0}</span>
           </div>
+          <div className="setting-row">
+            <span>Cache de torrents em disco</span>
+            <span
+              className={`badge ${
+                serverHealth.torrentCache &&
+                serverHealth.torrentCache.maxBytes > 0 &&
+                serverHealth.torrentCache.usedBytes >= serverHealth.torrentCache.maxBytes * 0.85
+                  ? 'badge-amber'
+                  : 'badge-green'
+              }`}
+            >
+              {serverHealth.torrentCache
+                ? `${formatBytes(serverHealth.torrentCache.usedBytes)} / ${
+                    serverHealth.torrentCache.maxSizeGB === 0
+                      ? 'Sem cache'
+                      : `${serverHealth.torrentCache.maxSizeGB} GB`
+                  }`
+                : '0 MB'}
+            </span>
+          </div>
+          <div className="setting-row">
+            <span>Limite máximo de cache</span>
+            <select
+              className="select-field"
+              value={state.settings.cacheMaxSizeGB ?? 2}
+              onChange={(e) => {
+                updateSettings({ cacheMaxSizeGB: Number(e.target.value) });
+                window.setTimeout(() => {
+                  refreshHealth().catch(() => {});
+                }, 800);
+              }}
+            >
+              <option value={0}>Sem cache (apagar ao sair do filme)</option>
+              <option value={2}>2 GB (Recomendado)</option>
+              <option value={5}>5 GB</option>
+              <option value={10}>10 GB</option>
+            </select>
+          </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             <button type="button" className="btn btn-sm" onClick={refreshHealth}>
               <RefreshCw size={14} /> Atualizar status
@@ -389,10 +435,10 @@ export const SettingsPage: React.FC = () => {
               onClick={async () => {
                 await api.clearTorrents();
                 await refreshHealth();
-                toast('Torrents ativos encerrados.', 'info');
+                toast('Cache de torrents em disco limpo.', 'info');
               }}
             >
-              Limpar torrents
+              Limpar cache de torrents
             </button>
           </div>
         </section>
@@ -423,7 +469,7 @@ export const SettingsPage: React.FC = () => {
           <div className="setting-row">
             <span>Versão instalada</span>
             <span className="badge badge-purple">
-              v{updateStatus?.currentVersion || serverHealth.version || '2.0.1'}
+              v{updateStatus?.currentVersion || serverHealth.version || '2.0.2'}
             </span>
           </div>
           <div className="setting-row">

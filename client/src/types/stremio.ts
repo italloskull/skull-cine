@@ -222,6 +222,7 @@ export interface UserSettings {
   defaultVolume: number;
   playbackRate: number;
   preferredQuality: '1080p' | '720p' | '4k' | 'original';
+  cacheMaxSizeGB?: number;
 }
 
 export interface UserState {
@@ -241,6 +242,13 @@ export interface ServerHealth {
   port?: number;
   torrentSupport?: boolean;
   torrentError?: string | null;
+  torrentCache?: {
+    usedBytes: number;
+    maxBytes: number;
+    maxSizeGB: number;
+    path: string;
+    folderCount: number;
+  };
   ffmpegSupport?: boolean;
   ffmpegDownload?: {
     state: 'idle' | 'downloading' | 'ready' | 'error';
