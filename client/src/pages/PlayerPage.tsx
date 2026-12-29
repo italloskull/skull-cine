@@ -120,6 +120,27 @@ export const PlayerPage: React.FC = () => {
     return out;
   }, [initialLaunch?.localSubtitles, currentStream, addonSubtitles]);
 
+  // Carrega streams em segundo plano quando o player abre via retomada rápida (1 clique)
+  useEffect(() => {
+    if (streamsList.length > 0 || !metaType) return;
+    const targetId = activeVideoId || metaId;
+    if (!targetId) return;
+    let active = true;
+    fetchStreamsFromAllAddons(state.addons, metaType, targetId)
+      .then((groups) => {
+        if (!active) return;
+        const flat = sortStreamsByPreferredQuality(
+          groups.flatMap((g) => g.streams),
+          state.settings.preferredQuality || '1080p'
+        );
+        if (flat.length > 0) setStreamsList(flat);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [streamsList.length, metaType, activeVideoId, metaId, state.addons, state.settings.preferredQuality]);
+
   const handleProgress = useCallback(
     (currentTime: number, duration: number, watched?: boolean) => {
       if (!metaId || !metaType) return;
@@ -137,9 +158,10 @@ export const PlayerPage: React.FC = () => {
         duration,
         updatedAt: new Date().toISOString(),
         watched,
+        lastStream: currentStream || undefined,
       });
     },
-    [metaId, metaType, activeVideoId, metaName, initialLaunch?.poster, metaBackground, activeSeason, activeEpisode, activeEpisodeTitle, updateProgress]
+    [metaId, metaType, activeVideoId, metaName, initialLaunch?.poster, metaBackground, activeSeason, activeEpisode, activeEpisodeTitle, currentStream, updateProgress]
   );
 
   const handleSelectEpisode = useCallback(
@@ -188,6 +210,7 @@ export const PlayerPage: React.FC = () => {
 
   return (
     <VideoPlayer
+      metaId={metaId}
       title={formattedTitle}
       rawTitle={metaName}
       background={metaBackground}

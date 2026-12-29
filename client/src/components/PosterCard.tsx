@@ -18,6 +18,8 @@ interface PosterCardProps {
   onClick: () => void;
   onDoubleClick?: () => void;
   onRemove?: (e: React.MouseEvent) => void;
+  onQuickPlay?: (e: React.MouseEvent) => void;
+  quickPlayTitle?: string;
 }
 
 export const PosterCard: React.FC<PosterCardProps> = ({
@@ -32,6 +34,8 @@ export const PosterCard: React.FC<PosterCardProps> = ({
   onClick,
   onDoubleClick,
   onRemove,
+  onQuickPlay,
+  quickPlayTitle,
 }) => {
   const metahubPoster =
     id && id.startsWith('tt')
@@ -84,9 +88,24 @@ export const PosterCard: React.FC<PosterCardProps> = ({
         )}
 
         <div className={`poster-overlay${isContinue ? ' always-subtle' : ''}`}>
-          <div className={`poster-play-circle${isContinue ? ' outline' : ''}`}>
-            <Play size={22} fill="currentColor" style={{ marginLeft: 2 }} />
-          </div>
+          {onQuickPlay ? (
+            <button
+              type="button"
+              className={`poster-play-circle${isContinue ? ' outline' : ''}`}
+              title={quickPlayTitle || 'Retomar agora'}
+              aria-label={quickPlayTitle || 'Retomar agora'}
+              onClick={(e) => {
+                e.stopPropagation();
+                onQuickPlay(e);
+              }}
+            >
+              <Play size={22} fill="currentColor" style={{ marginLeft: 2 }} />
+            </button>
+          ) : (
+            <div className={`poster-play-circle${isContinue ? ' outline' : ''}`}>
+              <Play size={22} fill="currentColor" style={{ marginLeft: 2 }} />
+            </div>
+          )}
         </div>
 
         {progressPercent !== undefined && progressPercent > 0 && (

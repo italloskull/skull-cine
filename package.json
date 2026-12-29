@@ -1,10 +1,11 @@
 {
   "name": "skull-cine",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
   "description": "Skull Cine — Software desktop instalável para Windows com suporte a addons, streaming HTTP/HLS/Torrent/Local, sincronização na nuvem e player interno avançado.",
+  "author": "Skull Cine",
   "scripts": {
     "server": "node server/index.mjs",
     "client:dev": "npm --prefix client run dev",
@@ -67,7 +68,7 @@
         }
       ],
       "icon": "build/icon.ico",
-      "signAndEditExecutable": false
+      "signExecutable": false
     },
     "nsis": {
       "oneClick": false,

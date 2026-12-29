@@ -1,11 +1,25 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle } from 'lucide-react';
+import {
+  AlertCircle,
+  Bookmark,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Play,
+  Star,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { fetchCatalog } from '../services/addonClient';
 import { CarouselRow } from '../components/CarouselRow';
 import { PosterCard } from '../components/PosterCard';
-import type { AddonDescriptor, CatalogDefinition, MetaPreview } from '../types/stremio';
+import { SmartImage } from '../components/SmartImage';
+import type {
+  AddonDescriptor,
+  CatalogDefinition,
+  MetaPreview,
+  PlayerLaunchState,
+} from '../types/stremio';
 
 interface CatalogRowData {
   key: string;
@@ -19,8 +33,11 @@ interface CatalogRowData {
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
-  const { state, isWatched, removeProgress } = useApp();
+  const { state, isWatched, removeProgress, toggleLibrary, isInLibrary } = useApp();
   const [rows, setRows] = useState<CatalogRowData[]>([]);
+  const [heroIdx, setHeroIdx] = useState(0);
+  const [heroPaused, setHeroPaused] = useState(false);
+  const [failedHeroLogos, setFailedHeroLogos] = useState<Record<string, boolean>>({});
 
   const catalogTargets = useMemo(() => {
     const targets: Array<{ addon: AddonDescriptor; catalog: CatalogDefinition }> = [];
@@ -70,6 +87,50 @@ export const HomePage: React.FC = () => {
     };
   }, [catalogTargets]);
 
+  const heroItems = useMemo(() => {
+    const picked: MetaPreview[] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+      for (const item of row.items) {
+        const key = `${item.type}:${item.id}`;
+        if (seen.has(key)) continue;
+        if (!item.background && !item.poster) continue;
+        seen.add(key);
+        picked.push(item);
+        if (picked.length >= 5) return picked;
+      }
+    }
+    return picked;
+  }, [rows]);
+
+  useEffect(() => {
+    if (heroItems.length <= 1 || heroPaused) return;
+    const timer = window.setInterval(() => {
+      setHeroIdx((prev) => (prev + 1) % heroItems.length);
+    }, 9000);
+    return () => window.clearInterval(timer);
+  }, [heroItems.length, heroPaused]);
+
+  useEffect(() => {
+    if (heroItems.length > 0 && heroIdx >= heroItems.length) {
+      setHeroIdx(0);
+    }
+  }, [heroItems.length, heroIdx]);
+
+  const activeHero = heroItems[heroIdx] || null;
+  const heroIsLoading = rows.some((r) => r.loading) && heroItems.length === 0;
+  const heroMetahubBg =
+    activeHero && activeHero.id.startsWith('tt')
+      ? `https://images.metahub.space/background/medium/${activeHero.id}/img`
+      : undefined;
+  const heroLogoUrl = activeHero
+    ? activeHero.logo ||
+      (activeHero.id.startsWith('tt')
+        ? `https://images.metahub.space/logo/medium/${activeHero.id}/img`
+        : undefined)
+    : undefined;
+  const heroInLib = activeHero ? isInLibrary(activeHero.id) : false;
+
   const continueWatching = useMemo(() => {
     return Object.values(state.progress)
       .filter((p) => p.currentTime > 5 && (!p.duration || p.currentTime / p.duration < 0.96))
@@ -80,10 +141,167 @@ export const HomePage: React.FC = () => {
 
   return (
     <div className="page-content home-clean">
+      {heroIsLoading ? (
+        <div className="home-hero-skeleton skeleton" />
+      ) : activeHero ? (
+        <section
+          className="home-hero"
+          aria-label="Destaque"
+          onMouseEnter={() => setHeroPaused(true)}
+          onMouseLeave={() => setHeroPaused(false)}
+        >
+          <div className="home-hero-bg" key={activeHero.id}>
+            <SmartImage
+              sources={[activeHero.background, heroMetahubBg, activeHero.poster]}
+              alt=""
+              loading="eager"
+            />
+          </div>
+          <div className="home-hero-scrim" />
+
+          <div className="home-hero-content">
+            <div className="home-hero-meta">
+              <span className="badge badge-purple">
+                {activeHero.type === 'series' ? 'Série em destaque' : 'Filme em destaque'}
+              </span>
+              {activeHero.imdbRating && (
+                <span className="hero-rating">
+                  <Star size={13} fill="currentColor" />
+                  {activeHero.imdbRating}
+                </span>
+              )}
+              {activeHero.releaseInfo && (
+                <span className="home-hero-year">{activeHero.releaseInfo}</span>
+              )}
+              {(activeHero.genres || []).slice(0, 3).map((g) => (
+                <span key={g} className="home-hero-genre">
+                  {g}
+                </span>
+              ))}
+            </div>
+
+            {heroLogoUrl && !failedHeroLogos[activeHero.id] ? (
+              <div className="home-hero-logo-wrap">
+                <img
+                  key={heroLogoUrl}
+                  src={heroLogoUrl}
+                  alt={activeHero.name}
+                  className="home-hero-logo"
+                  referrerPolicy="no-referrer"
+                  onError={() =>
+                    setFailedHeroLogos((prev) => ({ ...prev, [activeHero.id]: true }))
+                  }
+                  onLoad={(e) => {
+                    if (e.currentTarget.naturalWidth < 10) {
+                      setFailedHeroLogos((prev) => ({ ...prev, [activeHero.id]: true }));
+                    }
+                  }}
+                />
+              </div>
+            ) : (
+              <h1 className="home-hero-title">{activeHero.name}</h1>
+            )}
+
+            {activeHero.description && (
+              <p className="home-hero-desc">{activeHero.description}</p>
+            )}
+
+            <div className="home-hero-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() =>
+                  navigate(`/detail/${activeHero.type}/${encodeURIComponent(activeHero.id)}`)
+                }
+              >
+                <Play size={16} fill="currentColor" /> Assistir
+              </button>
+              <button
+                type="button"
+                className={`btn${heroInLib ? ' btn-green' : ''}`}
+                onClick={() =>
+                  toggleLibrary({
+                    id: activeHero.id,
+                    type: activeHero.type,
+                    name: activeHero.name,
+                    poster: activeHero.poster,
+                    background: activeHero.background,
+                    releaseInfo: activeHero.releaseInfo,
+                    imdbRating: activeHero.imdbRating,
+                  })
+                }
+              >
+                {heroInLib ? <Check size={16} /> : <Bookmark size={16} />}
+                {heroInLib ? 'Na Biblioteca' : '+ Biblioteca'}
+              </button>
+            </div>
+          </div>
+
+          {heroItems.length > 1 && (
+            <>
+              <div className="home-hero-nav">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Destaque anterior"
+                  onClick={() =>
+                    setHeroIdx((prev) => (prev - 1 + heroItems.length) % heroItems.length)
+                  }
+                >
+                  <ChevronLeft size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Próximo destaque"
+                  onClick={() => setHeroIdx((prev) => (prev + 1) % heroItems.length)}
+                >
+                  <ChevronRight size={18} />
+                </button>
+              </div>
+              <div className="home-hero-dots" role="tablist" aria-label="Selecionar destaque">
+                {heroItems.map((item, i) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={i === heroIdx}
+                    aria-label={item.name}
+                    className={`home-hero-dot${i === heroIdx ? ' active' : ''}`}
+                    onClick={() => setHeroIdx(i)}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+      ) : null}
+
       {continueWatching.length > 0 && (
         <CarouselRow title="Continuar assistindo">
           {continueWatching.map((entry) => {
             const pct = entry.duration > 0 ? (entry.currentTime / entry.duration) * 100 : 16;
+            const epBadge =
+              entry.season && entry.episode ? `T${entry.season}:E${entry.episode}` : undefined;
+            const handleQuickResume = entry.lastStream
+              ? () => {
+                  const launch: PlayerLaunchState = {
+                    metaId: entry.metaId,
+                    metaType: entry.type,
+                    metaName: entry.name,
+                    poster: entry.poster,
+                    background: entry.background,
+                    videoId: entry.videoId,
+                    season: entry.season,
+                    episode: entry.episode,
+                    episodeTitle: entry.episodeTitle,
+                    startTime: entry.currentTime,
+                    stream: entry.lastStream!,
+                  };
+                  navigate('/player', { state: launch });
+                }
+              : undefined;
+
             return (
               <PosterCard
                 key={entry.metaId}
@@ -91,12 +309,17 @@ export const HomePage: React.FC = () => {
                 type={entry.type}
                 name={entry.name}
                 poster={entry.poster}
+                episodeBadge={epBadge}
                 progressPercent={pct}
                 isContinue
+                onQuickPlay={handleQuickResume}
+                quickPlayTitle="Retomar de onde parou"
                 onClick={() =>
                   navigate(
                     `/detail/${entry.type}/${encodeURIComponent(entry.metaId)}${
-                      entry.videoId && entry.videoId !== entry.metaId ? `?video=${encodeURIComponent(entry.videoId)}` : ''
+                      entry.videoId && entry.videoId !== entry.metaId
+                        ? `?video=${encodeURIComponent(entry.videoId)}`
+                        : ''
                     }`
                   )
                 }

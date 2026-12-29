@@ -139,6 +139,7 @@ export function createDefaultState(port = 3001) {
     localFolders: [],
     settings: {
       language: 'pt-BR',
+      audioLang: 'original',
       subtitleLang: 'por',
       subtitleSize: 100,
       subtitleColor: '#ffffff',

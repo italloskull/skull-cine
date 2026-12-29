@@ -208,10 +208,12 @@ export interface WatchProgress {
   duration: number;
   updatedAt: string;
   watched?: boolean;
+  lastStream?: StreamItem;
 }
 
 export interface UserSettings {
   language: string;
+  audioLang?: string;
   subtitleLang: string;
   subtitleSize: number;
   subtitleColor: string;

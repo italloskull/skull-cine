@@ -256,6 +256,22 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div className="setting-row">
+            <span>Idioma de áudio preferencial</span>
+            <select
+              className="select-field"
+              value={state.settings.audioLang || 'original'}
+              onChange={(e) => updateSettings({ audioLang: e.target.value })}
+            >
+              <option value="original">Original da fonte</option>
+              <option value="por">Português (Brasil)</option>
+              <option value="eng">Inglês</option>
+              <option value="spa">Espanhol</option>
+              <option value="jpn">Japonês</option>
+              <option value="fre">Francês</option>
+            </select>
+          </div>
+
+          <div className="setting-row">
             <span>Velocidade padrão</span>
             <select
               className="select-field"
@@ -292,9 +308,12 @@ export const SettingsPage: React.FC = () => {
               value={state.settings.subtitleLang}
               onChange={(e) => updateSettings({ subtitleLang: e.target.value })}
             >
+              <option value="off">Desligada por padrão</option>
               <option value="por">Português (por/pob)</option>
               <option value="eng">Inglês (eng)</option>
               <option value="spa">Espanhol (spa)</option>
+              <option value="jpn">Japonês (jpn)</option>
+              <option value="fre">Francês (fre)</option>
             </select>
           </div>
 
@@ -469,7 +488,7 @@ export const SettingsPage: React.FC = () => {
           <div className="setting-row">
             <span>Versão instalada</span>
             <span className="badge badge-purple">
-              v{updateStatus?.currentVersion || serverHealth.version || '2.0.2'}
+              v{updateStatus?.currentVersion || serverHealth.version || '2.1.0'}
             </span>
           </div>
           <div className="setting-row">

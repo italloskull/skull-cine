@@ -32,6 +32,13 @@ import {
   formatSubtitleLang,
   getPreferredPlaybackTier,
 } from '../services/addonClient';
+import {
+  getSeriesMediaPref,
+  normalizeMediaLang,
+  pickPreferredAudioTrack,
+  pickPreferredSubtitle,
+  saveSeriesMediaPref,
+} from '../utils/mediaPrefs';
 import type {
   AudioTrackInfo,
   StreamItem,
@@ -111,6 +118,7 @@ function hexToRgba(hex: string, opacity: number): string {
 }
 
 interface VideoPlayerProps {
+  metaId?: string;
   title: string;
   rawTitle?: string;
   background?: string;
@@ -136,6 +144,7 @@ interface VideoPlayerProps {
 }
 
 export const VideoPlayer: React.FC<VideoPlayerProps> = ({
+  metaId,
   title,
   rawTitle,
   background,
@@ -176,6 +185,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const progressWrapRef = useRef<HTMLDivElement>(null);
   const isScrubbingRef = useRef(false);
   const scrubTimeRef = useRef<number | null>(null);
+  const userTouchedSubRef = useRef(false);
+  const autoAudioAppliedForUrlRef = useRef<string>('');
 
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(true);
@@ -304,6 +315,21 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       setSelectedSubLangKey(languageGroups[0].key);
     }
   }, [languageGroups, selectedSubLangKey]);
+
+  const seriesMediaPref = useMemo(() => (metaId ? getSeriesMediaPref(metaId) : null), [metaId, activeVideoId]);
+  const effectiveSubPref = seriesMediaPref?.subtitleLang ?? state.settings.subtitleLang;
+  const effectiveAudioPref = seriesMediaPref?.audioLang ?? state.settings.audioLang ?? 'original';
+
+  // Seleciona automaticamente a legenda preferencial (ou memorizada para esta série)
+  useEffect(() => {
+    if (userTouchedSubRef.current || selectedSubUrl) return;
+    if (!effectiveSubPref || effectiveSubPref === 'off') return;
+    const match = pickPreferredSubtitle(allSubtitles, effectiveSubPref);
+    if (match) {
+      setSelectedSubLangKey((match.lang || 'und').toLowerCase());
+      setSelectedSubUrl(match.url);
+    }
+  }, [allSubtitles, effectiveSubPref, selectedSubUrl]);
 
   const activeVariants = useMemo(() => {
     const group = languageGroups.find((g) => g.key === selectedSubLangKey);
@@ -562,6 +588,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     setSelectedAudioOrder(0);
     setAudioDelay(0);
     setEmbeddedSubtitles([]);
+    userTouchedSubRef.current = false;
+    autoAudioAppliedForUrlRef.current = '';
+    setSelectedSubUrl('');
+    setSelectedSubLangKey('');
     setErrorMsg(null);
     setBuffering(true);
     setHlsLevels([]);
@@ -643,6 +673,39 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resolvedSource.rawUrl, resolvedSource.isHls, resolvedSource.isTorrent]);
+
+  // Seleciona automaticamente a faixa de áudio preferencial (ou memorizada para esta série)
+  useEffect(() => {
+    const rawUrl = resolvedSource.rawUrl;
+    if (!rawUrl || resolvedSource.isBlob || audioTracks.length <= 1) return;
+    if (autoAudioAppliedForUrlRef.current === rawUrl) return;
+    autoAudioAppliedForUrlRef.current = rawUrl;
+
+    const preferredAudio = pickPreferredAudioTrack(audioTracks, effectiveAudioPref);
+    if (!preferredAudio) return;
+
+    setSelectedAudioOrder(preferredAudio.audioOrder);
+    const resumeAt = startTime > 2 ? startTime : (videoRef.current?.currentTime || 0);
+    startEngine(
+      isUsingFfmpeg ? engineMode : 'remux',
+      resumeAt > 2 ? resumeAt : 0,
+      { audioOrder: preferredAudio.audioOrder, notify: false }
+    );
+    showBanner(
+      'Áudio automático',
+      preferredAudio.title || formatSubtitleLang(preferredAudio.lang)
+    );
+  }, [
+    audioTracks,
+    effectiveAudioPref,
+    resolvedSource.rawUrl,
+    resolvedSource.isBlob,
+    engineMode,
+    isUsingFfmpeg,
+    startEngine,
+    startTime,
+    showBanner,
+  ]);
 
   // Polling de estatísticas do torrent (1s durante abertura para barra suave e real)
   useEffect(() => {
@@ -788,10 +851,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           toggleFullscreen();
           break;
         case 'c':
-          if (selectedSubUrl) setSelectedSubUrl('');
-          else if (allSubtitles[0]) {
+          userTouchedSubRef.current = true;
+          if (selectedSubUrl) {
+            setSelectedSubUrl('');
+            if (metaId) saveSeriesMediaPref(metaId, { subtitleLang: 'off' });
+          } else if (allSubtitles[0]) {
             setSelectedSubLangKey((allSubtitles[0].lang || 'und').toLowerCase());
             setSelectedSubUrl(allSubtitles[0].url);
+            if (metaId) {
+              saveSeriesMediaPref(metaId, { subtitleLang: normalizeMediaLang(allSubtitles[0].lang) });
+            }
           }
           showControls();
           break;
@@ -954,9 +1023,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       addonName: 'Local',
       isLocal: true,
     };
+    userTouchedSubRef.current = true;
     setUploadedSubtitles((prev) => [item, ...prev]);
     setSelectedSubLangKey('pob');
     setSelectedSubUrl(url);
+    if (metaId) saveSeriesMediaPref(metaId, { subtitleLang: 'por' });
   };
 
   const handleCopyHash = async () => {
@@ -1249,7 +1320,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               <button
                 type="button"
                 className={`popover-option${selectedSubUrl === '' ? ' active' : ''}`}
-                onClick={() => setSelectedSubUrl('')}
+                onClick={() => {
+                  userTouchedSubRef.current = true;
+                  setSelectedSubUrl('');
+                  if (metaId) saveSeriesMediaPref(metaId, { subtitleLang: 'off' });
+                }}
               >
                 <span>OFF</span>
                 {selectedSubUrl === '' && <span className="stremio-dot-active" />}
@@ -1291,7 +1366,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                     key={sub.id + sub.url}
                     type="button"
                     className={`popover-option variant${isCurrent ? ' active' : ''}`}
-                    onClick={() => setSelectedSubUrl(sub.url)}
+                    onClick={() => {
+                      userTouchedSubRef.current = true;
+                      setSelectedSubUrl(sub.url);
+                      if (metaId) saveSeriesMediaPref(metaId, { subtitleLang: normalizeMediaLang(sub.lang) });
+                    }}
                   >
                     <div style={{ minWidth: 0, textAlign: 'left' }}>
                       <div className="popover-variant-lang">
@@ -1431,6 +1510,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                     className={`popover-option variant${isSelected ? ' active' : ''}`}
                     onClick={() => {
                       setSelectedAudioOrder(track.audioOrder);
+                      if (metaId) {
+                        saveSeriesMediaPref(metaId, {
+                          audioLang: normalizeMediaLang(track.lang || track.title),
+                        });
+                      }
                       if (!resolvedSource.isBlob) {
                         const targetEngine: PlaybackEngine = isUsingFfmpeg ? engineMode : 'remux';
                         startEngine(targetEngine, displayTime, { audioOrder: track.audioOrder, notify: true });

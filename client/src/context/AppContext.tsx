@@ -26,6 +26,7 @@ const STORAGE_KEY = 'o_stremio_so_que_melhor_state_v1';
 
 const FALLBACK_SETTINGS: UserSettings = {
   language: 'pt-BR',
+  audioLang: 'original',
   subtitleLang: 'por',
   subtitleSize: 100,
   subtitleColor: '#ffffff',
